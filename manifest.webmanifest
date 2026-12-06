@@ -1,0 +1,14 @@
+{
+  "name": "مشتريات فون تايم زون",
+  "short_name": "المشتريات",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F3F6F4",
+  "theme_color": "#1F5F46",
+  "icons": [
+    {"src": "icon-180.png", "sizes": "180x180", "type": "image/png"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}
