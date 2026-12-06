@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مشتريات فون تايم زون</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#f4f1ee;color:#2b2320;font-size:16px}
+header{background:#4a2f2a;color:#fff;padding:14px 16px}
+header h1{margin:0;font-size:18px}
+header small{opacity:.8}
+nav{display:flex;position:sticky;top:0;background:#fff;border-bottom:1px solid #ddd;z-index:5}
+nav button{flex:1;padding:12px 4px;border:0;background:none;font:inherit;font-size:14px;color:#6b5a55;border-bottom:3px solid transparent}
+nav button.on{color:#4a2f2a;border-color:#4a2f2a;font-weight:700}
+main{padding:14px;max-width:640px;margin:0 auto}
+.card{background:#fff;border-radius:12px;padding:12px 14px;margin:10px 0;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+label{display:block;font-size:13px;color:#6b5a55;margin:10px 0 4px}
+input,select,textarea{width:100%;padding:11px;border:1px solid #cfc6c1;border-radius:8px;font:inherit;background:#fff}
+button.p{background:#4a2f2a;color:#fff;border:0;border-radius:10px;padding:13px;font:inherit;font-weight:700;width:100%;margin-top:14px}
+button.s{background:#eee6e1;color:#4a2f2a;border:0;border-radius:8px;padding:9px 12px;font:inherit}
+button.d{background:#fbe9e7;color:#b3261e;border:0;border-radius:8px;padding:9px 12px;font:inherit}
+button:disabled{opacity:.5}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{min-width:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chip{background:#eee6e1;border-radius:20px;padding:6px 12px;font-size:14px;border:0;font:inherit;font-size:14px;color:#4a2f2a}
+.day{display:flex;justify-content:space-between;align-items:baseline;margin:18px 2px 4px;font-weight:700}
+.day b{color:#2e7d32}
+.muted{color:#8a7b76;font-size:13px}
+.total{font-weight:700;color:#2e7d32}
+.msg{padding:10px;border-radius:8px;margin:10px 0;font-size:14px}
+.err{background:#fbe9e7;color:#b3261e}
+.ok{background:#e8f5e9;color:#2e7d32}
+.item{display:grid;grid-template-columns:2fr 1fr 1.2fr auto;gap:6px;margin-top:6px}
+.photo{max-width:100%;border-radius:8px;margin-top:8px}
+.best{background:#e8f5e9}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:6px 4px;text-align:right;border-bottom:1px solid #eee}
+.inv{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:6px;margin-top:6px}
+</style>
+</head>
+<body>
+<header><h1>مشتريات فون تايم زون</h1><small id="sub">الفواتير والموردين والأسعار والجرد</small></header>
+<div id="app"></div>
+<script src="config.js"></script>
+<script>
+var CFG = window.APP_CONFIG || {};
+var VAT = 0.15;
+var SUPPLIERS = ["الطلحي","القرشي","فازكو","الاقتصاد","دارة القهوة","أدوات الشيف","شفا"];
+var S = {code: localStorage.getItem('ftz_code') || '', tab: 'list', invoices: [], q: '', msg: null, open: {}, photos: {}, form: null, inv: null, invDay: today(), invDirty: false, busy: false};
+
+function today(){ var d=new Date(); d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); return d.toISOString().slice(0,10); }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+function num(v){ var n = parseFloat(String(v).replace(/[٠-٩]/g,function(d){return '٠١٢٣٤٥٦٧٨٩'.indexOf(d);}).replace(',','.')); return isNaN(n)?0:n; }
+function r2(n){ return Math.round(n*100)/100; }
+function money(n){ return r2(n).toFixed(2); }
+function dayLabel(d){ try{ return new Date(d+'T12:00:00').toLocaleDateString('ar-SA-u-nu-latn',{weekday:'long',day:'numeric',month:'long',year:'numeric'}); }catch(e){ return d; } }
+function norm(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g,' '); }
+
+function rpc(fn, args){
+  if (!CFG.SUPABASE_URL || CFG.SUPABASE_URL.indexOf('PASTE')===0) return Promise.reject(new Error('config'));
+  var h = {'Content-Type':'application/json','apikey':CFG.SUPABASE_KEY};
+  if ((CFG.SUPABASE_KEY||'').indexOf('eyJ')===0) h.Authorization = 'Bearer '+CFG.SUPABASE_KEY;
+  return fetch(CFG.SUPABASE_URL.replace(/\/$/,'')+'/rest/v1/rpc/'+fn, {method:'POST', headers:h, body:JSON.stringify(args)})
+    .then(function(r){ return r.text().then(function(t){
+      var j; try{ j = t?JSON.parse(t):null; }catch(e){ j=null; }
+      if(!r.ok){ var m=(j&&(j.message||j.hint))||t; throw new Error(String(m).indexOf('bad_code')>=0?'bad_code':m||('HTTP '+r.status)); }
+      return j; }); });
+}
+function errText(e){
+  if (e.message==='config') return 'لسه ما حطيتش بيانات Supabase في ملف config.js.';
+  if (e.message==='bad_code') return 'كود الدخول غلط.';
+  if (/Failed to fetch|NetworkError/.test(e.message)) return 'مفيش اتصال بالسيرفر. تأكد من النت ومن رابط المشروع.';
+  return 'حصل خطأ: '+e.message;
+}
+function setMsg(t,k){ S.msg = t?{t:t,k:k||'err'}:null; }
+
+function load(){
+  return rpc('ftz_list_invoices',{p_code:S.code}).then(function(r){ S.invoices = r||[]; setMsg(null); })
+    .catch(function(e){ if(e.message==='bad_code'){ S.code=''; localStorage.removeItem('ftz_code'); } setMsg(errText(e)); });
+}
+function login(code){
+  S.code = code; S.busy = true; render();
+  load().then(function(){ S.busy=false; if(S.code){ localStorage.setItem('ftz_code',S.code); } render(); });
+}
+function logout(){ S.code=''; localStorage.removeItem('ftz_code'); S.invoices=[]; render(); }
+
+function supplierNames(){
+  var set = SUPPLIERS.slice();
+  S.invoices.forEach(function(v){ if(set.indexOf(v.supplier)<0) set.push(v.supplier); });
+  return set;
+}
+
+function render(){
+  var a = document.getElementById('app');
+  if (!S.code) { a.innerHTML = loginHtml(); bindLogin(); return; }
+  var nav = '<nav>'+[['list','الفواتير'],['new','فاتورة جديدة'],['prices','الأسعار'],['inv','الجرد']].map(function(t){
+    return '<button data-t="'+t[0]+'" class="'+(S.tab===t[0]?'on':'')+'">'+t[1]+'</button>'; }).join('')+'</nav>';
+  var body = S.tab==='list'?listHtml():S.tab==='new'?formHtml():S.tab==='prices'?pricesHtml():invHtml();
+  a.innerHTML = nav+'<main>'+(S.msg?'<div class="msg '+S.msg.k+'">'+esc(S.msg.t)+'</div>':'')+body+
+    '<p class="muted" style="text-align:center;margin-top:24px"><button class="s" id="out">خروج</button></p></main>';
+  Array.prototype.forEach.call(a.querySelectorAll('nav button'),function(b){ b.onclick=function(){ S.tab=b.dataset.t; S.msg=null; if(S.tab==='new'&&!S.form) S.form=newForm(); if(S.tab==='inv') loadInv(); render(); }; });
+  document.getElementById('out').onclick = logout;
+  if (S.tab==='list') bindList(); if (S.tab==='new') bindForm(); if (S.tab==='inv') bindInv();
+}
+
+/* ---- login ---- */
+function loginHtml(){
+  return '<main><div class="card"><b>كود الدخول</b><label>اكتب الكود اللي حطيته وقت الإعداد</label><input id="code" type="password" autocomplete="current-password">'+
+    (S.msg?'<div class="msg '+S.msg.k+'">'+esc(S.msg.t)+'</div>':'')+
+    '<button class="p" id="go"'+(S.busy?' disabled':'')+'>'+(S.busy?'جاري الدخول…':'دخول')+'</button></div></main>';
+}
+function bindLogin(){
+  var go=document.getElementById('go'), c=document.getElementById('code');
+  go.onclick=function(){ if(c.value) login(c.value); };
+  c.onkeydown=function(e){ if(e.key==='Enter'&&c.value) login(c.value); };
+}
+
+/* ---- list ---- */
+function matches(v){
+  var q = norm(S.q); if(!q) return true;
+  return norm(v.supplier).indexOf(q)>=0 || norm(v.day).indexOf(q)>=0 || norm(v.number).indexOf(q)>=0 || String(v.total).indexOf(q)>=0 ||
+    (v.items||[]).some(function(i){ return norm(i.name).indexOf(q)>=0; });
+}
+function listHtml(){
+  var shown = S.invoices.filter(matches), grand = shown.reduce(function(a,v){return a+Number(v.total);},0);
+  var days = {}, order=[];
+  shown.forEach(function(v){ if(!days[v.day]){days[v.day]=[];order.push(v.day);} days[v.day].push(v); });
+  var h = '<div class="card"><div class="row"><b>'+shown.length+' فاتورة</b><span class="total" style="margin-right:auto">الإجمالي '+money(grand)+' ر.س</span></div>'+
+    '<input id="q" type="search" placeholder="بحث: مورد، صنف، تاريخ، مبلغ" value="'+esc(S.q)+'" style="margin-top:8px"></div>';
+  if(!order.length) h += '<p class="muted">'+(S.invoices.length?'ما فيه نتائج للبحث.':'ما فيه فواتير لسه. اضغط فاتورة جديدة.')+'</p>';
+  order.forEach(function(d){
+    var list=days[d], t=list.reduce(function(a,v){return a+Number(v.total);},0);
+    h += '<div class="day"><span>'+esc(dayLabel(d))+'</span><b>'+money(t)+' ر.س</b></div>';
+    list.forEach(function(v){
+      var open = S.open[v.id];
+      h += '<div class="card"><div class="row" data-open="'+v.id+'" style="cursor:pointer"><div style="flex:1"><b>'+esc(v.supplier)+'</b>'+
+        '<div class="muted">'+(v.number?'رقم '+esc(v.number)+' · ':'')+(v.items||[]).length+' صنف'+(v.has_photo?' · فيه صورة':'')+'</div></div><span class="total">'+money(v.total)+'</span></div>';
+      if(open){
+        h += '<table style="margin-top:8px"><tr><th>الصنف</th><th>الكمية</th><th>السعر</th></tr>'+(v.items||[]).map(function(i){
+          return '<tr><td>'+esc(i.name)+'</td><td>'+esc(i.qty)+'</td><td>'+money(i.price)+'</td></tr>'; }).join('')+'</table>';
+        var vat = Number(v.total)*VAT/(1+VAT);
+        h += '<div class="muted" style="margin-top:6px">منها ضريبة 15%: '+money(vat)+' ر.س</div>';
+        if(v.has_photo){ h += S.photos[v.id]?'<img class="photo" src="'+S.photos[v.id]+'" alt="صورة الفاتورة">':'<div class="muted">جاري تحميل الصورة…</div>'; }
+        h += '<div class="row" style="margin-top:10px"><button class="d" data-del="'+v.id+'">'+(S.confirmDel===v.id?'اضغط تاني للتأكيد':'حذف')+'</button></div>';
+      }
+      h += '</div>';
+    });
+  });
+  return h;
+}
+function bindList(){
+  var q=document.getElementById('q');
+  q.oninput=function(){ S.q=q.value; var pos=q.selectionStart; render(); var n=document.getElementById('q'); n.focus(); try{n.setSelectionRange(pos,pos);}catch(e){} };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-open]'),function(el){ el.onclick=function(){
+    var id=el.dataset.open; S.open[id]=!S.open[id]; render();
+    if(S.open[id]){ var v=S.invoices.filter(function(x){return String(x.id)===id;})[0];
+      if(v&&v.has_photo&&!S.photos[id]) rpc('ftz_get_photo',{p_code:S.code,p_id:Number(id)}).then(function(p){ S.photos[id]=p; render(); }).catch(function(e){ setMsg(errText(e)); render(); }); }
+  };});
+  Array.prototype.forEach.call(document.querySelectorAll('[data-del]'),function(el){ el.onclick=function(){
+    var id=Number(el.dataset.del);
+    if(S.confirmDel!==id){ S.confirmDel=id; render(); return; }
+    S.confirmDel=null;
+    rpc('ftz_delete_invoice',{p_code:S.code,p_id:id}).then(load).then(render).catch(function(e){ setMsg(errText(e)); render(); });
+  };});
+}
+
+/* ---- new invoice ---- */
+function newForm(){ return {day:today(), supplier:'', number:'', items:[{name:'',qty:'1',price:''}], total:'', photo:null, saving:false}; }
+function formTotal(f){ var s=f.items.reduce(function(a,i){return a+num(i.qty)*num(i.price);},0); return f.total!==''?num(f.total):r2(s); }
+function formHtml(){
+  var f=S.form||(S.form=newForm());
+  var h='<div class="card"><label>التاريخ</label><input id="f-day" type="date" value="'+esc(f.day)+'">'+
+    '<label>المورد</label><input id="f-sup" value="'+esc(f.supplier)+'" placeholder="اسم المورد"><div class="chips">'+
+    supplierNames().map(function(s){ return '<button class="chip" data-sup="'+esc(s)+'">'+esc(s)+'</button>'; }).join('')+'</div>'+
+    '<label>رقم الفاتورة (اختياري)</label><input id="f-num" value="'+esc(f.number)+'">'+
+    '<label>الأصناف (السعر للوحدة شامل الضريبة)</label>';
+  f.items.forEach(function(it,i){
+    h+='<div class="item"><input data-i="'+i+'" data-k="name" placeholder="الصنف" value="'+esc(it.name)+'"><input data-i="'+i+'" data-k="qty" inputmode="decimal" placeholder="كمية" value="'+esc(it.qty)+'"><input data-i="'+i+'" data-k="price" inputmode="decimal" placeholder="سعر" value="'+esc(it.price)+'"><button class="d" data-rm="'+i+'">×</button></div>';
+  });
+  h+='<p><button class="s" id="addItem">+ صنف</button></p>'+
+    '<label>الإجمالي شامل الضريبة (يتحسب لوحده، اكتب رقم لو مختلف)</label><input id="f-total" inputmode="decimal" value="'+esc(f.total)+'" placeholder="'+money(f.items.reduce(function(a,i){return a+num(i.qty)*num(i.price);},0))+'">'+
+    '<div id="f-sum" class="muted" style="margin-top:6px"></div>'+
+    '<label>صورة الفاتورة (اختياري)</label><input id="f-photo" type="file" accept="image/*">'+
+    (f.photo?'<img class="photo" src="'+f.photo+'" alt="">':'')+
+    '<button class="p" id="save"'+(f.saving?' disabled':'')+'>'+(f.saving?'جاري الحفظ…':'حفظ الفاتورة')+'</button></div>';
+  return h;
+}
+function sumText(){ var f=S.form,t=formTotal(f); return 'الإجمالي '+money(t)+' ر.س · منها ضريبة 15%: '+money(t*VAT/(1+VAT))+' ر.س'; }
+function bindForm(){
+  var f=S.form, el=function(i){return document.getElementById(i);};
+  var sum=el('f-sum'); sum.textContent=sumText();
+  el('f-day').onchange=function(e){ f.day=e.target.value; };
+  el('f-sup').oninput=function(e){ f.supplier=e.target.value; };
+  el('f-num').oninput=function(e){ f.number=e.target.value; };
+  el('f-total').oninput=function(e){ f.total=e.target.value; sum.textContent=sumText(); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-sup]'),function(b){ b.onclick=function(){ f.supplier=b.dataset.sup; el('f-sup').value=f.supplier; }; });
+  Array.prototype.forEach.call(document.querySelectorAll('input[data-i]'),function(inp){ inp.oninput=function(){ f.items[inp.dataset.i][inp.dataset.k]=inp.value; sum.textContent=sumText(); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-rm]'),function(b){ b.onclick=function(){ f.items.splice(Number(b.dataset.rm),1); if(!f.items.length) f.items.push({name:'',qty:'1',price:''}); render(); }; });
+  el('addItem').onclick=function(){ f.items.push({name:'',qty:'1',price:''}); render(); };
+  el('f-photo').onchange=function(e){ var file=e.target.files&&e.target.files[0]; if(!file) return; shrink(file).then(function(d){ f.photo=d; render(); }).catch(function(){ setMsg('ما قدرت أقرأ الصورة.'); render(); }); };
+  el('save').onclick=save;
+}
+function shrink(file){
+  return new Promise(function(res,rej){
+    var img=new Image(), url=URL.createObjectURL(file);
+    img.onload=function(){
+      var m=1600, k=Math.min(1,m/Math.max(img.width,img.height)), c=document.createElement('canvas');
+      c.width=Math.round(img.width*k); c.height=Math.round(img.height*k);
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height); URL.revokeObjectURL(url);
+      res(c.toDataURL('image/jpeg',0.72));
+    };
+    img.onerror=rej; img.src=url;
+  });
+}
+function save(){
+  var f=S.form;
+  if(!f.supplier.trim()){ setMsg('اكتب اسم المورد.'); render(); return; }
+  var items=f.items.filter(function(i){return i.name.trim()||num(i.price);}).map(function(i){ return {name:i.name.trim(),qty:num(i.qty)||1,price:num(i.price)}; });
+  var total=formTotal(f);
+  if(!items.length && !total){ setMsg('أضف صنف أو اكتب الإجمالي.'); render(); return; }
+  f.saving=true; render();
+  rpc('ftz_add_invoice',{p_code:S.code,p_day:f.day,p_supplier:f.supplier.trim(),p_number:f.number.trim(),p_items:items,p_total:total,p_photo:f.photo})
+    .then(load).then(function(){ S.form=null; S.tab='list'; setMsg('تم حفظ الفاتورة.','ok'); render(); })
+    .catch(function(e){ f.saving=false; setMsg(errText(e)); render(); });
+}
+
+/* ---- price comparison ---- */
+function pricesHtml(){
+  var map={};
+  S.invoices.slice().reverse().forEach(function(v){ // oldest first so later overwrite
+    (v.items||[]).forEach(function(i){
+      var k=norm(i.name); if(!k||!Number(i.price)) return;
+      if(!map[k]) map[k]={name:i.name,sup:{}};
+      map[k].sup[v.supplier]={price:Number(i.price),day:v.day};
+    });
+  });
+  var keys=Object.keys(map).sort();
+  if(!keys.length) return '<p class="muted">لسه ما فيه أصناف مسجلة. أول ما تسجل فواتير بأصنافها بتظهر المقارنة هنا (آخر سعر لكل مورد).</p>';
+  return '<p class="muted">آخر سعر لكل صنف عند كل مورد. الأرخص باللون الأخضر.</p>'+keys.map(function(k){
+    var e=map[k], sups=Object.keys(e.sup), min=Math.min.apply(null,sups.map(function(s){return e.sup[s].price;}));
+    return '<div class="card"><b>'+esc(e.name)+'</b><table>'+sups.sort(function(a,b){return e.sup[a].price-e.sup[b].price;}).map(function(s){
+      var p=e.sup[s]; return '<tr'+(p.price===min&&sups.length>1?' class="best"':'')+'><td>'+esc(s)+'</td><td>'+money(p.price)+' ر.س</td><td class="muted">'+esc(p.day)+'</td></tr>'; }).join('')+'</table></div>';
+  }).join('');
+}
+
+/* ---- daily inventory ---- */
+function loadInv(){
+  S.inv=null; render();
+  rpc('ftz_list_inventory',{p_code:S.code,p_day:S.invDay}).then(function(r){ S.inv=(r||[]).map(function(x){return {name:x.name,qty:String(x.qty),unit:x.unit||''};}); if(!S.inv.length) S.inv=[{name:'',qty:'',unit:''}]; S.invDirty=false; render(); })
+    .catch(function(e){ S.inv=[{name:'',qty:'',unit:''}]; setMsg(errText(e)); render(); });
+}
+function invHtml(){
+  if(!S.inv) return '<p class="muted">جاري التحميل…</p>';
+  var h='<div class="card"><label>تاريخ الجرد</label><input id="i-day" type="date" value="'+esc(S.invDay)+'">'+
+    '<label>الأصناف الموجودة عندك</label><div class="muted">اكتب الصنف والكمية والوحدة (كرتون، كيلو…).</div>';
+  S.inv.forEach(function(r,i){
+    h+='<div class="inv"><input data-j="'+i+'" data-k="name" placeholder="الصنف" value="'+esc(r.name)+'"><input data-j="'+i+'" data-k="qty" inputmode="decimal" placeholder="كمية" value="'+esc(r.qty)+'"><input data-j="'+i+'" data-k="unit" placeholder="وحدة" value="'+esc(r.unit)+'"><button class="d" data-jr="'+i+'">×</button></div>';
+  });
+  h+='<p><button class="s" id="i-add">+ صنف</button></p><button class="p" id="i-save">حفظ الجرد</button></div>';
+  return h;
+}
+function bindInv(){
+  if(!S.inv) return;
+  document.getElementById('i-day').onchange=function(e){ S.invDay=e.target.value; loadInv(); };
+  Array.prototype.forEach.call(document.querySelectorAll('input[data-j]'),function(inp){ inp.oninput=function(){ S.inv[inp.dataset.j][inp.dataset.k]=inp.value; }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-jr]'),function(b){ b.onclick=function(){ S.inv.splice(Number(b.dataset.jr),1); if(!S.inv.length) S.inv.push({name:'',qty:'',unit:''}); render(); }; });
+  document.getElementById('i-add').onclick=function(){ S.inv.push({name:'',qty:'',unit:''}); render(); };
+  document.getElementById('i-save').onclick=function(){
+    rpc('ftz_save_inventory',{p_code:S.code,p_day:S.invDay,p_rows:S.inv.map(function(r){return {name:r.name.trim(),qty:num(r.qty),unit:r.unit.trim()};})})
+      .then(function(){ setMsg('تم حفظ الجرد.','ok'); render(); }).catch(function(e){ setMsg(errText(e)); render(); });
+  };
+}
+
+render();
+if (S.code) { S.busy=true; load().then(function(){ S.busy=false; if(!S.code) render(); else render(); }); }
+</script>
+</body>
+</html>
